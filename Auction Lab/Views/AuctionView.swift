@@ -11,6 +11,8 @@ struct AuctionView: View {
     @ObservedObject private var keyboard = KeyboardResponder()
     @ObservedObject var auctionVM: AuctionViewModel
     @EnvironmentObject var viewModel: PlayerManagerViewModel
+
+    // Keep this since you said "no UI changes", but we'll sync it with the VM.
     @State private var selectedOwner: Player?
 
     @State private var isShuffling = false
@@ -18,7 +20,7 @@ struct AuctionView: View {
     @State private var customBid: String = ""
 
     var body: some View {
-        
+
         VStack(spacing: 20) {
 
             // Owner Cards
@@ -26,7 +28,6 @@ struct AuctionView: View {
                 HStack(spacing: 16) {
                     ForEach(viewModel.owners) { owner in
                         VStack(alignment: .leading, spacing: 8) {
-
 
                             Text(owner.teamName ?? "")
                                 .font(.system(size: 28, weight: .bold, design: .rounded))
@@ -52,19 +53,15 @@ struct AuctionView: View {
                 if isShuffling {
 
                 } else {
-                    
-                    ShuffleButton(items: auctionVM.playersToShuffle()) { _ in
-                        auctionVM.shufflePlayer()
+
+                    // IMPORTANT: Use the chosen item from ShuffleButton.
+                    ShuffleButton(items: auctionVM.playersToShuffle(), onSelectionComplete: { chosen in
+                        auctionVM.startBidding(for: chosen)
                         isShuffling = false
                         shuffleProgress = 0.0
-                    }
+                    })
                     .padding(.horizontal)
-//                    ShuffleButton {
-//                        auctionVM.shufflePlayer()
-//                        isShuffling = false
-//                        shuffleProgress = 0.0
-//                    }
-//                    .padding(.horizontal)
+
                 }
             }
 
@@ -80,11 +77,20 @@ struct AuctionView: View {
                                         .aspectRatio(contentMode: .fill)
                                         .frame(width: 100, height: 140)
                                         .clipShape(RoundedRectangle(cornerRadius: 8))
-                                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(LinearGradient(colors: [.green, .blue], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 4))
-                                
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8)
+                                                .strokeBorder(
+                                                    LinearGradient(colors: [.green, .blue],
+                                                                   startPoint: .topLeading,
+                                                                   endPoint: .bottomTrailing),
+                                                    lineWidth: 4
+                                                )
+                                        )
+
                                 }
                                 .padding(.vertical, 8)
                                 .padding(.horizontal, 10)
+
                                 VStack(alignment: .leading, spacing: 10) {
                                     Text("₹\(auctionVM.currentBid)")
                                         .layoutPriority(1)
@@ -97,14 +103,11 @@ struct AuctionView: View {
                                             )
                                         )
                                         .shadow(color: .orange.opacity(0.5), radius: 5, x: 2, y: 2)
-
-                                    
                                 }
                                 .padding(.vertical, 8)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-
-
                             }
+
                             Text(player.name)
                                 .font(.system(size: 48, weight: .bold, design: .rounded))
                                 .foregroundStyle(
@@ -114,20 +117,20 @@ struct AuctionView: View {
                                         endPoint: .bottomTrailing
                                     )
                                 )
-                            
-                            
+
                             // Radio Button-style team selection
                             let columns = [
                                 GridItem(.flexible(), spacing: 12),
                                 GridItem(.flexible(), spacing: 12)
                             ]
-                            
+
                             HStack {
                                 LazyVGrid(columns: columns, spacing: 12) {
                                     ForEach(viewModel.owners, id: \.self) { team in
                                         Button(action: {
-                                            auctionVM.selectedOwner = team
+                                            // Keep local + VM in sync
                                             selectedOwner = team
+                                            auctionVM.selectOwner(team)
                                         }) {
                                             Text(team.teamName ?? "")
                                                 .font(.caption)
@@ -138,7 +141,8 @@ struct AuctionView: View {
                                                     RoundedRectangle(cornerRadius: 10)
                                                         .fill(team == selectedOwner ?
                                                               LinearGradient(colors: [.green.opacity(0.9), .green.opacity(0.7)], startPoint: .top, endPoint: .bottom) :
-                                                                LinearGradient(colors: [.indigo.opacity(0.8), .blue.opacity(0.6)], startPoint: .top, endPoint: .bottom))                                                )
+                                                                LinearGradient(colors: [.indigo.opacity(0.8), .blue.opacity(0.6)], startPoint: .top, endPoint: .bottom))
+                                                )
                                                 .overlay(
                                                     RoundedRectangle(cornerRadius: 10)
                                                         .stroke(team == selectedOwner ? Color.white : Color.clear, lineWidth: 2)
@@ -147,11 +151,9 @@ struct AuctionView: View {
                                         }
                                     }
                                 }
-                                
+
                             }.padding(.horizontal, 20)
                                 .padding(.bottom, 20)
-
-
                         }
                         .background(
                             RoundedRectangle(cornerRadius: 15)
@@ -161,12 +163,14 @@ struct AuctionView: View {
                         )
                         .padding(.horizontal)
 
-                        
+
                         HStack(spacing: 10) {
-                            ForEach([10, 50, 100, 200], id: \ .self) { amount in
+                            ForEach([10, 50, 100, 200], id: \.self) { amount in
                                 Button("+₹\(amount)") {
-                                    if let owner = selectedOwner {
-                                        auctionVM.raiseBid(amount: amount, by: owner)
+                                    // Use the VM’s selectedOwner as the source of truth,
+                                    // fall back to local state if needed.
+                                    if let owner = auctionVM.selectedOwner ?? selectedOwner {
+                                        auctionVM.raiseBid(amount: amount, by: owner, isCustom: false)
                                     }
                                 }
                                 .padding(8)
@@ -175,14 +179,16 @@ struct AuctionView: View {
                                 .cornerRadius(8)
                             }
                         }
-                        
+
                         HStack {
                             TextField("Custom Bid", text: $customBid)
                                 .keyboardType(.numberPad)
                                 .textFieldStyle(RoundedBorderTextFieldStyle())
                                 .frame(width: 100)
+
                             Button("Bid") {
-                                if let amount = Int(customBid), let owner = selectedOwner {
+                                if let amount = Int(customBid),
+                                   let owner = auctionVM.selectedOwner ?? selectedOwner {
                                     auctionVM.raiseBid(amount: amount, by: owner, isCustom: true)
                                     customBid = ""
                                 }
@@ -192,19 +198,25 @@ struct AuctionView: View {
                             .foregroundColor(.white)
                             .cornerRadius(8)
                         }
-                        
+
                         HStack {
                             Button("✅ Sell") {
                                 auctionVM.finalizeSale()
+                                // Optional: clear local selection after sale
+                                selectedOwner = nil
+                                customBid = ""
                             }
                             .padding()
                             .frame(maxWidth: .infinity)
                             .background(Color.green)
                             .foregroundColor(.white)
                             .cornerRadius(10)
-                            
+
                             Button("❌ Mark Unsold") {
+                                // Correct action: mark unsold, NOT finalize sale.
                                 auctionVM.markPlayerAsUnsold()
+                                selectedOwner = nil
+                                customBid = ""
                             }
                             .padding()
                             .frame(maxWidth: .infinity)
@@ -212,21 +224,29 @@ struct AuctionView: View {
                             .foregroundColor(.white)
                             .cornerRadius(10)
                         }
-
                     }
                 }
-                
             }
 
             Spacer()
         }
         .navigationTitle("Live Auction")
-        .padding(.bottom, keyboard.currentHeight) // Pushes UI up when keyboard shows
+        .padding(.bottom, keyboard.currentHeight)
         .animation(.easeOut(duration: 0.25), value: keyboard.currentHeight)
-        .hideKeyboardOnTap() // Dismisses keyboard on tap
+        .hideKeyboardOnTap()
+        .onAppear {
+            // Start a round if none is active (since VM no longer shuffles in init)
+            if auctionVM.selectedPlayer == nil {
+                auctionVM.shufflePlayer()
+            }
+        }
+        .onChange(of: auctionVM.selectedOwner?.id) { _, _ in
+            // keep local state synced if VM selection changes elsewhere
+            selectedOwner = auctionVM.selectedOwner
+        }
     }
-    
-    
+
+    // unchanged
     private var honeycombBackground: some View {
         GeometryReader { geometry in
             let size = geometry.size
@@ -235,12 +255,12 @@ struct AuctionView: View {
                 let spacing: CGFloat = hexRadius * 1.5
                 let rows = Int(size.height / spacing) + 2
                 let cols = Int(size.width / spacing) + 2
-                
+
                 for row in 0..<rows {
                     for col in 0..<cols {
                         let xOffset = CGFloat(col) * spacing + (row % 2 == 0 ? 0 : hexRadius * 0.75)
                         let yOffset = CGFloat(row) * spacing * 0.866
-                        
+
                         let hexPath = Path { path in
                             for i in 0..<6 {
                                 let angle = CGFloat(i) * .pi / 3
@@ -254,7 +274,7 @@ struct AuctionView: View {
                             }
                             path.closeSubpath()
                         }
-                        
+
                         context.stroke(hexPath, with: .color(.green.opacity(0.2)), lineWidth: 0.5)
                     }
                 }

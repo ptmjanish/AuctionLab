@@ -9,29 +9,51 @@ import Foundation
 import SwiftUI
 
 @MainActor
-class AuctionViewModel: ObservableObject {
+final class AuctionViewModel: ObservableObject {
+    // Current round
     @Published var selectedPlayer: Player? = nil
-    @Published var selectedOwner: Player? = nil
+    @Published var selectedOwner: Player? = nil          // who is currently bidding (last tap)
+    @Published var leadingOwner: Player? = nil           // who is currently winning
     @Published var currentBid: Int = 0
+
+    // De-prioritized pool (players who went unsold in a round)
     @Published var unsoldPlayers: [Player] = []
 
-    var playerManager: PlayerManagerViewModel
+    let playerManager: PlayerManagerViewModel
 
-    var allPlayers: [Player] {
-        playerManager.playersOnly()
-    }
+    var allPlayers: [Player] { playerManager.playersOnly() }
 
     init(playerManager: PlayerManagerViewModel) {
         self.playerManager = playerManager
-        shufflePlayer()
+        // DO NOT shuffle here. Data might not be loaded yet.
+        // Call shufflePlayer() from UI onAppear or after modelContext is set.
     }
+
+    // MARK: - Round lifecycle
+
+    func startBidding(for player: Player) {
+        guard !player.isOwner, player.soldTo == nil else { return }
+        selectedPlayer = player
+        currentBid = max(player.basePrice, 0)
+        selectedOwner = nil
+        leadingOwner = nil
+    }
+
+    private func resetRound(keepUnsoldPool: Bool = true) {
+        selectedPlayer = nil
+        selectedOwner = nil
+        leadingOwner = nil
+        currentBid = 0
+        // unsoldPlayers stays unless resetAuction() is called
+        _ = keepUnsoldPool
+    }
+
+    // MARK: - Bid controls (buttons)
 
     func increaseBid(by amount: Int = 100) {
         guard let player = selectedPlayer else { return }
-        currentBid += amount
-        if currentBid < player.basePrice {
-            currentBid = player.basePrice
-        }
+        let newBid = currentBid + amount
+        currentBid = max(player.basePrice, newBid)
     }
 
     func decreaseBid(by amount: Int = 100) {
@@ -40,18 +62,72 @@ class AuctionViewModel: ObservableObject {
     }
 
     func selectOwner(_ owner: Player) {
+        guard owner.isOwner else { return }
         selectedOwner = owner
     }
 
-    func finalizeSale() {
-        guard let player = selectedPlayer,
-              let owner = selectedOwner,
-              currentBid <= owner.remainingBudget else { return }
+    // MARK: - Correct bidding (single source of truth)
 
-        markPlayerAsSold(player, to: owner, for: currentBid)
+    /// Validates and applies a bid.
+    /// - amount: If isCustom = true, this is the absolute bid value. Else it's an increment.
+    func raiseBid(amount: Int, by owner: Player, isCustom: Bool = false) {
+        guard let player = selectedPlayer else { return }
+        guard owner.isOwner else { return }
+        guard player.soldTo == nil else { return } // can't bid on sold player
+
+        // Optional team capacity rule (you used 10 elsewhere).
+        // If you have maxPlayers per team stored somewhere, replace 10 with that.
+        if owner.teamPlayers.count >= 10 { return }
+
+        // Budget rule
+        let maxAffordable = owner.maxAffordableBid ?? owner.remainingBudget
+        guard maxAffordable > 0 else { return }
+
+        let proposedBid: Int
+        if isCustom {
+            proposedBid = amount
+        } else {
+            proposedBid = currentBid + amount
+        }
+
+        // Must meet base price & exceed current bid
+        guard proposedBid >= player.basePrice else { return }
+        guard proposedBid > currentBid else { return }
+
+        // Must fit budget / max affordable
+        guard proposedBid <= maxAffordable else { return }
+        guard proposedBid <= owner.remainingBudget else { return }
+
+        // Apply bid
+        currentBid = proposedBid
+        selectedOwner = owner
+        leadingOwner = owner
+    }
+
+    // MARK: - Sale / Unsold
+
+    func finalizeSale() {
+        guard let player = selectedPlayer else { return }
+
+        // Sell to the LEADING owner (winner), not just whoever is currently selected.
+        guard let winner = leadingOwner else { return }
+
+        // Final validations (prevents double sell and budget going negative)
+        guard player.soldTo == nil else { return }
+        guard currentBid >= player.basePrice else { return }
+        guard currentBid <= winner.remainingBudget else { return }
+
+        // Commit
+        markPlayerAsSold(player, to: winner, for: currentBid)
     }
 
     func markPlayerAsSold(_ player: Player, to owner: Player, for price: Int) {
+        guard owner.isOwner else { return }
+        guard !player.isOwner else { return }
+        guard player.soldTo == nil else { return }
+        guard price >= player.basePrice else { return }
+        guard price <= owner.remainingBudget else { return }
+
         player.soldTo = owner
         player.soldPrice = price
         owner.teamPlayers.append(player)
@@ -60,80 +136,70 @@ class AuctionViewModel: ObservableObject {
         // Remove from unsold list if present
         unsoldPlayers.removeAll(where: { $0.id == player.id })
 
-        // Reset state
-        selectedOwner = nil
-        selectedPlayer = nil
-//        shufflePlayer()
+        // Reset round
+        resetRound()
+
+        // Optional: auto-shuffle next
+        // shufflePlayer()
     }
 
     func markPlayerAsUnsold() {
         guard let player = selectedPlayer else { return }
+        guard player.soldTo == nil else { return }
+
         if !unsoldPlayers.contains(where: { $0.id == player.id }) {
             unsoldPlayers.append(player)
         }
-        selectedOwner = nil
-        selectedPlayer = nil
-//        shufflePlayer()
+
+        resetRound()
+
+        // Optional: auto-shuffle next
+        // shufflePlayer()
     }
 
+    // MARK: - Shuffle logic (correct + deterministic pools)
+
     func shufflePlayer() {
-        // First priority: fresh players (not owner, not sold, not in unsoldPlayers)
-        let freshPlayers = playerManager.players.filter { player in
-            !player.isOwner &&
-            player.soldTo == nil &&
-            !unsoldPlayers.contains(where: { $0.id == player.id })
+        // Priority 1: fresh players (not owner, not sold, not in unsold pool)
+        let freshPlayers = playerManager.players.filter { p in
+            !p.isOwner && p.soldTo == nil && !unsoldPlayers.contains(where: { $0.id == p.id })
         }
 
         if let selected = freshPlayers.randomElement() {
-            selectedPlayer = selected
-            currentBid = selected.basePrice
+            startBidding(for: selected)
             return
         }
 
-        // Second priority: pick randomly from previously skipped (unsold) players
+        // Priority 2: unsold pool
         if let selected = unsoldPlayers.randomElement() {
-            selectedPlayer = selected
-            currentBid = selected.basePrice
+            startBidding(for: selected)
 
-            // Remove from unsoldPlayers after selecting
-            if let index = unsoldPlayers.firstIndex(where: { $0.id == selected.id }) {
-                unsoldPlayers.remove(at: index)
-            }
+            // Remove from unsold pool after it gets a turn again
+            unsoldPlayers.removeAll(where: { $0.id == selected.id })
             return
         }
 
-        // No players left to shuffle
-        selectedPlayer = nil
-        currentBid = 0
-    }
-    
-    func playersToShuffle() -> [Player] {
-        let freshPlayers = playerManager.players.filter { player in
-            !player.isOwner &&
-            player.soldTo == nil &&
-            !unsoldPlayers.contains(where: { $0.id == player.id })
-        }
-        if !freshPlayers.isEmpty {
-            return freshPlayers
-        }
-        return unsoldPlayers
+        // No players left
+        resetRound()
     }
 
-    
+    func playersToShuffle() -> [Player] {
+        let freshPlayers = playerManager.players.filter { p in
+            !p.isOwner && p.soldTo == nil && !unsoldPlayers.contains(where: { $0.id == p.id })
+        }
+        return freshPlayers.isEmpty ? unsoldPlayers : freshPlayers
+    }
+
+    // MARK: - Stats
 
     func remainingPlayers(for owner: Player) -> Int {
         max(0, 10 - owner.teamPlayers.count)
     }
 
-//    func maxAffordableBid(for owner: Player) -> Int {
-//        let remaining = remainingPlayers(for: owner)
-//        guard remaining > 0 else { return 0 }
-//        return owner.remainingBudget - (remaining - 1) * playerManager.minimumBasePrice()
-//    }
-
     func resetAuction() {
         selectedPlayer = nil
         selectedOwner = nil
+        leadingOwner = nil
         currentBid = 0
         unsoldPlayers = []
         shufflePlayer()
@@ -141,26 +207,8 @@ class AuctionViewModel: ObservableObject {
 
     func isAuctionOver() -> Bool {
         playerManager.players.filter { !$0.isOwner && $0.soldTo == nil }.isEmpty
-            && unsoldPlayers.isEmpty
+        && unsoldPlayers.isEmpty
     }
-    
-    func raiseBid(amount: Int, by owner: Player, isCustom: Bool = false) {
-        guard let selected = selectedPlayer,let maximumAffordableBid = owner.maxAffordableBid,
-              owner.isOwner,
-              maximumAffordableBid >= currentBid + amount,
-              !owner.teamPlayers.contains(where: { $0.id == selected.id }) else {
-            return
-        }
-        if isCustom {
-            currentBid = amount
-        }
-        else {
-            currentBid += amount
-        }
-        
-        selectedOwner = owner
-    }
-
 }
 
 
