@@ -10,7 +10,6 @@ import SwiftData
 
 struct AddPlayerOwnerView: View {
     @EnvironmentObject var viewModel: PlayerManagerViewModel
-    var modelContext: ModelContext
 
     @State private var name = ""
     @State private var teamName = ""
@@ -123,8 +122,6 @@ struct AddPlayerOwnerView: View {
                 .padding(.bottom)
             }
             .padding()
-        }.onAppear {
-            viewModel.setModelContext(modelContext)
         }
         .sheet(isPresented: $showImagePicker) {
             ImagePickerView(image: $image)

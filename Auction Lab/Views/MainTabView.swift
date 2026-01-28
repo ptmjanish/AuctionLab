@@ -6,42 +6,26 @@
 //
 
 import SwiftUI
+import SwiftData
 
 struct MainTabView: View {
-    @StateObject var auctionVM: AuctionViewModel
-    @StateObject var viewModel = PlayerManagerViewModel()
+    @EnvironmentObject private var viewModel: PlayerManagerViewModel
+    @EnvironmentObject private var auctionVM: AuctionViewModel
     @Environment(\.modelContext) private var modelContext
-    init() {
-        let pm = PlayerManagerViewModel()
-        _viewModel = StateObject(wrappedValue: pm)
-        _auctionVM = StateObject(wrappedValue: AuctionViewModel(playerManager: pm))
-    }
 
     var body: some View {
         TabView {
             PlayerOwnerListView(auctionVM: auctionVM)
-                .environmentObject(viewModel)
-                .tabItem {
-                    Label("List", systemImage: "list.bullet.rectangle")
-                }
+                .tabItem { Label("List", systemImage: "list.bullet.rectangle") }
 
-            AddPlayerOwnerView(modelContext: modelContext)
-                .environmentObject(viewModel)
-                .tabItem {
-                    Label("Add", systemImage: "plus.circle")
-                }
+            AddPlayerOwnerView()
+                .tabItem { Label("Add", systemImage: "plus.circle") }
+
             AuctionView(auctionVM: auctionVM)
-                .environmentObject(viewModel)
-                .tabItem {
-                    Label("Auction", systemImage: "hammer")
-                }
-
+                .tabItem { Label("Auction", systemImage: "hammer") }
 
             AuctionResultView()
-                .environmentObject(viewModel)
-                .tabItem {
-                    Label("Results", systemImage: "checkmark.seal")
-                }
+                .tabItem { Label("Results", systemImage: "checkmark.seal") }
         }
     }
 }

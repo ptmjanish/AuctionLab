@@ -12,8 +12,8 @@ import SwiftUI
 @MainActor
 class PlayerManagerViewModel: ObservableObject {
     @Published var players: [Player] = []
-
     private var context: ModelContext?
+    private var didSetContext = false
 
     init() {}
     
@@ -26,6 +26,8 @@ class PlayerManagerViewModel: ObservableObject {
     }
 
     func setModelContext(_ context: ModelContext) {
+        guard !didSetContext else { return }
+        didSetContext = true
         self.context = context
         fetchPlayers()
     }

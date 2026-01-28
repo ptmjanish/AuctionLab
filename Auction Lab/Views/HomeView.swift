@@ -26,7 +26,7 @@ struct HomeView: View {
                 }
 
                 NavigationLink("👥 Add Players") {
-                    AddPlayerOwnerView(modelContext: modelContext).environmentObject(viewModel)
+                    AddPlayerOwnerView().environmentObject(viewModel)
                 }
 
                 NavigationLink("🎯 Start Auction") {
