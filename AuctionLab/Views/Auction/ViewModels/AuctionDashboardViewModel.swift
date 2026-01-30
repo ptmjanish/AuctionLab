@@ -14,6 +14,8 @@ import Combine
 final class AuctionDashboardViewModel: ObservableObject {
     @Published private(set) var tournament: Tournament
     private(set) var engine: AuctionEngine
+    private var persistence: TournamentPersistence?
+    var onTournamentChanged: ((Tournament) -> Void)?
 
     // UI helpers
     @Published var searchText: String = ""
@@ -34,13 +36,48 @@ final class AuctionDashboardViewModel: ObservableObject {
         case success
     }
 
-    init(tournament: Tournament) {
+    init(tournament: Tournament, persistence: TournamentPersistence? = nil) {
         self.tournament = tournament
         self.engine = AuctionEngine(tournament: tournament)
+        self.persistence = persistence
     }
-
-    private func sync() {
+    
+    func setPersistence(_ p: TournamentPersistence) {
+        self.persistence = p
+    }
+    
+    private func syncAndPersist() {
         tournament = engine.tournament
+        do {
+            try persistence?.saveTournament(tournament)
+            tournament = engine.tournament
+            onTournamentChanged?(tournament)
+        } catch {
+            // Don’t crash, but show banner
+            showBanner("Failed to save auction state.", kind: .error)
+        }
+    }
+    
+    func load(tournamentId: UUID, from store: TournamentStore) {
+        // Prefer SwiftData (source of truth) if persistence is available
+        if let persistence {
+            do {
+                let t = try persistence.loadTournament(id: tournamentId)
+                replaceTournament(with: t)
+                return
+            } catch {
+                // fallback to in-memory store if SwiftData doesn't have it yet
+            }
+        }
+        
+        if let t = store.tournaments.first(where: { $0.id == tournamentId }) {
+            replaceTournament(with: t)
+        }
+    }
+    
+    private func persistAndBroadcast() {
+        onTournamentChanged?(tournament)
+        do { try persistence?.saveTournament(tournament) } catch { /* showBanner if you want */ }
     }
 
     // MARK: - Computed state
@@ -116,32 +153,57 @@ final class AuctionDashboardViewModel: ObservableObject {
     }
 
     func skipCurrentPlayer() {
-        do { try engine.skipCurrentPlayer(); sync() }
+        do {
+            try engine.skipCurrentPlayer()
+            syncAndPersist()
+            persistAndBroadcast()
+        }
         catch { handle(error) }
     }
 
     func selectPlayer(_ playerId: UUID) {
-        do { try engine.selectPlayer(playerId); sync() }
+        do {
+            try engine.selectPlayer(playerId)
+            syncAndPersist()
+            persistAndBroadcast()
+        }
         catch { handle(error) }
     }
 
     func drawNext() {
-        do { try engine.drawNextPlayer(); sync() }
-        catch { handle(error) }
+        do { try engine.drawNextPlayer()
+            syncAndPersist()
+            persistAndBroadcast()
+        }
+        catch {
+            handle(error)
+        }
     }
 
     func bid(teamId: UUID, amount: Int, isCustom: Bool) {
-        do { try engine.placeBid(teamId: teamId, amount: amount, isCustom: isCustom); sync() }
+        do {
+            try engine.placeBid(teamId: teamId, amount: amount, isCustom: isCustom)
+            syncAndPersist()
+            persistAndBroadcast()
+        }
         catch { handle(error) }
     }
 
     func undoBid() {
-        do { try engine.undoLastBid(); sync() }
+        do {
+            try engine.undoLastBid()
+            syncAndPersist()
+            persistAndBroadcast()
+        }
         catch { handle(error) }
     }
 
     func undoAction() {
-        do { try engine.undoLastAction(); sync() }
+        do {
+            try engine.undoLastAction()
+            syncAndPersist()
+            persistAndBroadcast()
+        }
         catch { handle(error) }
     }
 
@@ -150,16 +212,18 @@ final class AuctionDashboardViewModel: ObservableObject {
             let teamName = leadingTeam?.name ?? "Team"
             let price = currentBid
             try engine.finalizeSale()
-            sync()
+            syncAndPersist()
             stampSold(teamName: teamName, price: price)
+            persistAndBroadcast()
         } catch { handle(error) }
     }
 
     func markUnsold() {
         do {
             try engine.markUnsold()
-            sync()
+            syncAndPersist()
             stampUnsold()
+            persistAndBroadcast()
         } catch { handle(error) }
     }
 }

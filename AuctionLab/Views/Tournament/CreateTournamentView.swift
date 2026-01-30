@@ -7,13 +7,15 @@
 
 
 import SwiftUI
+import SwiftData
 
 struct CreateTournamentView: View {
+    @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var store: TournamentStore
 
     // Basics
-    @State private var name: String = "CFL Season 3"
+    @State private var name: String = "CCL Season 2"
 
     // Rules
     @State private var maxTeams: Int = 3
@@ -212,10 +214,7 @@ struct CreateTournamentView: View {
         errorText = nil
 
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            errorText = "Tournament name cannot be empty."
-            return
-        }
+        guard !trimmed.isEmpty else { errorText = "Tournament name cannot be empty."; return }
 
         guard maxTeams >= 2 else { errorText = "Teams must be at least 2."; return }
         guard maxPlayers >= maxTeams else { errorText = "Players must be >= number of teams."; return }
@@ -224,7 +223,6 @@ struct CreateTournamentView: View {
         guard bidIncrement > 0 else { errorText = "Bid increment must be > 0."; return }
         guard maxTeamBudget > 0 else { errorText = "Team budget must be > 0."; return }
 
-        // You can decide if this must be enforced; it’s a sensible safety.
         if maxPlayersPerTeam * maxTeams > maxPlayers {
             errorText = "Not enough players for the configured teams and max players per team."
             return
@@ -241,13 +239,18 @@ struct CreateTournamentView: View {
             bidIncrement: bidIncrement
         )
 
-        // Start with empty players/teams; you’ll add teams & players next screens.
-        let tournament = Tournament(
-            name: trimmed,
-            rules: rules
-        )
+        let entity = TournamentEntity(name: trimmed, rules: rules)
+        context.insert(entity)
 
-        store.add(tournament)
-        dismiss()
+        do {
+            try context.save()
+
+            // select the newly created tournament in RootView
+            store.selectedTournamentId = entity.id
+
+            dismiss()
+        } catch {
+            errorText = "Failed to save tournament: \(error.localizedDescription)"
+        }
     }
 }

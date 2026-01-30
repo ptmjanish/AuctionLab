@@ -7,36 +7,79 @@
 
 
 import SwiftUI
+import SwiftData
 
 struct PlayerSetupView: View {
-    @EnvironmentObject private var store: TournamentStore
+    @Environment(\.modelContext) private var context
     let tournamentId: UUID
 
     @State private var showAdd = false
     @State private var editingPlayer: Player? = nil
 
+    // Cache the loaded tournament struct for this screen
+    @State private var tournament: Tournament? = nil
+
     var body: some View {
         Group {
-            if let t = store.tournaments.first(where: { $0.id == tournamentId }) {
+            if let t = tournament {
                 content(tournament: t)
+            } else if tournamentEntity != nil {
+                // entity exists but we haven’t converted yet (rare)
+                ProgressView("Loading…")
+                    .task { load() }
             } else {
                 Text("Tournament not found")
                     .foregroundStyle(.secondary)
             }
         }
         .frame(minWidth: 900, minHeight: 600)
+        .onAppear { load() }
+        .onChange(of: tournamentId) { _, _ in load() }
     }
+
+    // MARK: - SwiftData fetch
+
+    private var tournamentEntity: TournamentEntity? {
+        let id = tournamentId
+        let descriptor = FetchDescriptor<TournamentEntity>(
+            predicate: #Predicate { $0.id == id }
+        )
+        return (try? context.fetch(descriptor))?.first
+    }
+
+    // MARK: - Load / Save
+
+    @MainActor
+    private func load() {
+        guard let entity = tournamentEntity else {
+            tournament = nil
+            return
+        }
+        let persistence = TournamentPersistence(context: context)
+        tournament = persistence.toStruct(entity) // expose helper, see below
+    }
+
+    @MainActor
+    private func save(_ updated: Tournament) {
+        do {
+            let persistence = TournamentPersistence(context: context)
+            try persistence.saveTournament(updated)
+            tournament = updated
+        } catch {
+            print("❌ Save failed:", error)
+        }
+    }
+
+    // MARK: - UI
 
     private func content(tournament: Tournament) -> some View {
         VStack(spacing: 12) {
             header(tournament: tournament)
 
             HStack(spacing: 12) {
-                // left: rules summary
                 rulesCard(tournament: tournament)
                     .frame(width: 280)
 
-                // right: players list
                 playersList(tournament: tournament)
             }
             .padding(.horizontal, 16)
@@ -49,7 +92,7 @@ struct PlayerSetupView: View {
                 onSave: { newPlayer in
                     var updated = tournament
                     updated.players.append(newPlayer)
-                    store.update(updated)
+                    save(updated)
                     showAdd = false
                 },
                 onCancel: { showAdd = false }
@@ -63,7 +106,7 @@ struct PlayerSetupView: View {
                     var updated = tournament
                     if let idx = updated.players.firstIndex(where: { $0.id == updatedPlayer.id }) {
                         updated.players[idx] = updatedPlayer
-                        store.update(updated)
+                        save(updated)
                     }
                     editingPlayer = nil
                 },
@@ -160,7 +203,17 @@ struct PlayerSetupView: View {
                 .onDelete { indexSet in
                     var updated = tournament
                     updated.players.remove(atOffsets: indexSet)
-                    store.update(updated)
+
+                    // Optional safety: also remove deleted players from team rosters
+                    for i in updated.teams.indices {
+                        let playerSet = Set(updated.players.map(\.id))
+                        updated.teams[i].players = updated.teams[i].players.filter { playerSet.contains($0) }
+                        if let ownerId = updated.teams[i].ownerPlayerId, !playerSet.contains(ownerId) {
+                            updated.teams[i].ownerPlayerId = nil
+                        }
+                    }
+
+                    save(updated)
                 }
             }
         }

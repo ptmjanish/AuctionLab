@@ -9,6 +9,7 @@ import Foundation
 
 enum AuctionAction: Equatable {
     case setStage(previousPlayerId: UUID?, previousBid: Int, previousLeader: UUID?, previousUnsoldPool: Set<UUID>)
+    case drawPlayer(previousPlayerId: UUID?, previousBid: Int, previousLeader: UUID?)
     case placeBid(BidEvent)
     case finalizeSale(playerId: UUID, teamId: UUID, price: Int)
     case markUnsold(playerId: UUID)

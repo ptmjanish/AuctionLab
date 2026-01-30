@@ -59,22 +59,29 @@ final class AuctionEngine {
     /// Picks the next player to auction using tournament's remaining pool.
     /// Priority: fresh unsold players not in unsoldPool, then unsoldPool.
     func drawNextPlayer() throws {
+        let state = tournament.auctionState
+        
+        pushAction(.drawPlayer(
+            previousPlayerId: state.currentPlayerId,
+            previousBid: state.currentBid,
+            previousLeader: state.leadingTeamId
+        ))
         try validateRules()
-
+        
         // Enforce: must resolve current staged player first
         if tournament.auctionState.currentPlayerId != nil {
             throw AuctionEngineError.roundActiveMustResolve
         }
-
+        
         snapshotStage()
-
+        
         let nextId: UUID?
-
+        
         let fresh = tournament.players
             .filter { $0.soldToTeamId == nil }
             .map(\.id)
             .filter { !tournament.auctionState.unsoldPool.contains($0) }
-
+        
         if let pick = fresh.randomElement() {
             nextId = pick
         } else if let pick = tournament.auctionState.unsoldPool.randomElement() {
@@ -83,7 +90,7 @@ final class AuctionEngine {
         } else {
             nextId = nil
         }
-
+        
         setStage(playerId: nextId)
     }
 
@@ -305,6 +312,10 @@ final class AuctionEngine {
             } else {
                 setStage(playerId: nil)
             }
+        case .drawPlayer(previousPlayerId: let previousPlayerId, previousBid: let previousBid, previousLeader: let previousLeader):
+            tournament.auctionState.currentPlayerId = previousPlayerId
+            tournament.auctionState.currentBid = previousBid
+            tournament.auctionState.leadingTeamId = previousLeader
         }
     }
 

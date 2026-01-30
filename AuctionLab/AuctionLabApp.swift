@@ -7,9 +7,20 @@
 
 import SwiftUI
 import Combine
+import SwiftData
 
 @main
 struct AuctionLabMacApp: App {
+    private var container: ModelContainer = {
+        let schema = Schema([
+            TournamentEntity.self,
+            PlayerEntity.self,
+            TeamEntity.self
+        ])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
+        return try! ModelContainer(for: schema, configurations: [config])
+    }()
+    
     @StateObject private var store = TournamentStore()
 
     var body: some Scene {
@@ -17,6 +28,7 @@ struct AuctionLabMacApp: App {
             RootView()
                 .environmentObject(store)
         }
+        .modelContainer(container)
 
         WindowGroup(for: WindowRoute.self) { $route in
             switch route {
@@ -30,5 +42,7 @@ struct AuctionLabMacApp: App {
                 Text("No window")
             }
         }
+        .environmentObject(store)
+        .modelContainer(container)
     }
 }

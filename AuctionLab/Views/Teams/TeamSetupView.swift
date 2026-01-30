@@ -8,8 +8,10 @@
 
 import SwiftUI
 import PhotosUI
+import SwiftData
 
 struct TeamSetupView: View {
+    @Environment(\.modelContext) private var context
     @EnvironmentObject private var store: TournamentStore
     let tournamentId: UUID
 
@@ -18,9 +20,18 @@ struct TeamSetupView: View {
     // Per-team draft state (kept in the UI only)
     @State private var drafts: [UUID: TeamDraft] = [:]
 
+    private var tournamentEntity: TournamentEntity? {
+        let id = tournamentId
+        let descriptor = FetchDescriptor<TournamentEntity>(
+            predicate: #Predicate { $0.id == id }
+        )
+        return (try? context.fetch(descriptor))?.first
+    }
+    
     var body: some View {
         Group {
-            if let t = store.tournaments.first(where: { $0.id == tournamentId }) {
+            if let entity = tournamentEntity {
+                let t = entityToTournament(entity)
                 content(tournament: t)
                     .onAppear { hydrateDraftsIfNeeded(from: t) }
                     .onChange(of: t.teams.map(\.id)) { _, _ in hydrateDraftsIfNeeded(from: t) }
@@ -132,7 +143,7 @@ struct TeamSetupView: View {
                         }
                     }
 
-                    store.update(updated)
+                    save(updated)
                 }
             }
 
@@ -160,6 +171,15 @@ struct TeamSetupView: View {
         tournament.teams.count < tournament.rules.maxTeams &&
         !newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+    
+    private func save(_ updated: Tournament) {
+        do {
+            let persistence = TournamentPersistence(context: context)
+            try persistence.saveTournament(updated)
+        } catch {
+            print("Save failed:", error)
+        }
+    }
 
     private func addTeam(_ tournament: Tournament) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -182,7 +202,7 @@ struct TeamSetupView: View {
 
         // If owner can be player, create placeholder owner draft defaults immediately
         updated.teams.append(team)
-        store.update(updated)
+        save(updated)
 
         drafts[teamId] = TeamDraft.defaults(for: updated, team: team)
         newName = ""
@@ -197,7 +217,7 @@ struct TeamSetupView: View {
         }
 
         updated.teams.removeAll { $0.id == teamId }
-        store.update(updated)
+        save(updated)
         drafts[teamId] = nil
     }
 
@@ -241,7 +261,7 @@ struct TeamSetupView: View {
                     updated.teams[idx].players.removeAll { $0 == ownerId }
                     updated.teams[idx].ownerPlayerId = nil
                 }
-                store.update(updated)
+                save(updated)
                 return
             }
 
@@ -284,7 +304,11 @@ struct TeamSetupView: View {
             }
         }
 
-        store.update(updated)
+        save(updated)
+    }
+    
+    private func entityToTournament(_ entity: TournamentEntity) -> Tournament {
+        TournamentPersistence(context: context).toStruct(entity)
     }
 }
 

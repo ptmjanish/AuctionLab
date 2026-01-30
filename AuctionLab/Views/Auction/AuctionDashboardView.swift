@@ -5,11 +5,11 @@
 //  Created by Mohammed Janish on 29/01/26.
 //
 
-
 import SwiftUI
+import SwiftData
 
 struct AuctionDashboardView: View {
-    @EnvironmentObject private var store: TournamentStore
+    @Environment(\.modelContext) private var modelContext
     let tournamentId: UUID
 
     @State private var showSkipConfirm = false
@@ -41,8 +41,7 @@ struct AuctionDashboardView: View {
         ZStack {
             background
 
-            // MAIN CONTENT AREA (stage + teams)
-            GeometryReader { geo in
+            GeometryReader { _ in
                 ZStack {
                     HStack(spacing: 12) {
 
@@ -77,7 +76,7 @@ struct AuctionDashboardView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
 
-                    // Top-right drawer trigger (overlay)
+                    // Drawer trigger
                     VStack {
                         HStack {
                             Spacer()
@@ -95,7 +94,7 @@ struct AuctionDashboardView: View {
                     .padding(.top, 8)
                     .padding(.trailing, 18)
 
-                    // Drawer overlay (right)
+                    // Drawer overlay
                     if showPlayersDrawer {
                         HStack {
                             Spacer()
@@ -137,9 +136,11 @@ struct AuctionDashboardView: View {
                         .zIndex(50)
                     }
                 }
+                .padding(.top, 8)
+                .padding(.bottom, 8)
             }
         }
-        // TOP BAR pinned (not eating stage height unpredictably)
+        // TOP BAR
         .safeAreaInset(edge: .top) {
             VStack(spacing: 10) {
                 AuctionTopBarView(
@@ -162,7 +163,7 @@ struct AuctionDashboardView: View {
             .padding(.bottom, 6)
             .background(Color.clear)
         }
-        // BOTTOM CONSOLE pinned (so stage never hides behind it)
+        // BOTTOM CONSOLE
         .safeAreaInset(edge: .bottom) {
             BidConsoleView(
                 bidIncrement: vm.tournament.rules.bidIncrement,
@@ -178,14 +179,33 @@ struct AuctionDashboardView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 12)
         }
-        .onAppear {
-            if let t = store.tournaments.first(where: { $0.id == tournamentId }) {
-                vm.replaceTournament(with: t)
+
+        // ✅ SOURCE OF TRUTH: SwiftData
+        .task {
+            let persistence = TournamentPersistence(context: modelContext)
+            vm.setPersistence(persistence)
+
+            do {
+                let loaded = try persistence.loadTournament(id: tournamentId)
+                vm.replaceTournament(with: loaded)
+
+                // If nothing on stage, start
                 if vm.tournament.auctionState.currentPlayerId == nil {
                     vm.drawNext()
                 }
+
+                // Save ALL actions, including undo, bid, draw, sell, unsold etc.
+                vm.onTournamentChanged = { updated in
+                    do { try persistence.saveTournament(updated) }
+                    catch { print("❌ Auction save failed:", error) }
+                }
+
+            } catch {
+                vm.showBanner("Tournament not found in storage.", kind: .error, autoHide: false)
+                print("❌ loadTournament failed:", error)
             }
         }
+
         .confirmationDialog(
             "Skip this player?",
             isPresented: $showSkipConfirm,

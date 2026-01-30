@@ -14,3 +14,28 @@ struct BidEvent {
     let newBid: Int
     let previousLeader: UUID?
 }
+
+
+extension BidEvent {
+    func toDTO() -> BidEventDTO {
+        .init(
+            playerId: playerId,
+            teamId: teamId,
+            previousBid: previousBid,
+            newBid: newBid,
+            previousLeader: previousLeader
+        )
+    }
+}
+
+extension BidEventDTO {
+    func toDomain() -> BidEvent {
+        .init(
+            playerId: playerId,
+            teamId: teamId,
+            previousBid: previousBid,
+            newBid: newBid,
+            previousLeader: previousLeader
+        )
+    }
+}
