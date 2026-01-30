@@ -20,6 +20,8 @@ final class PlayerEntity {
 
     var soldToTeamId: UUID?
     var soldPrice: Int?
+    
+    var isOwner: Bool = false
 
     init(
         id: UUID = UUID(),

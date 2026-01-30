@@ -21,6 +21,7 @@ final class TeamEntity {
     var logoData: Data?
 
     // Store player ids (simple)
+    var ownerPlayerId: UUID?
     var playerIds: [UUID] = []
 
     init(

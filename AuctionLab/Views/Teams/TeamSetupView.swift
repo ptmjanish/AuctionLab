@@ -7,34 +7,33 @@
 
 
 import SwiftUI
-import PhotosUI
 import SwiftData
+import PhotosUI
 
 struct TeamSetupView: View {
     @Environment(\.modelContext) private var context
-    @EnvironmentObject private var store: TournamentStore
     let tournamentId: UUID
 
     @State private var newName: String = ""
-
-    // Per-team draft state (kept in the UI only)
     @State private var drafts: [UUID: TeamDraft] = [:]
 
-    private var tournamentEntity: TournamentEntity? {
-        let id = tournamentId
-        let descriptor = FetchDescriptor<TournamentEntity>(
-            predicate: #Predicate { $0.id == id }
-        )
-        return (try? context.fetch(descriptor))?.first
+    @Query private var results: [TournamentEntity]
+
+    init(tournamentId: UUID) {
+        self.tournamentId = tournamentId
+        _results = Query(filter: #Predicate<TournamentEntity> { $0.id == tournamentId })
     }
-    
+
+    private var entity: TournamentEntity? { results.first }
+
     var body: some View {
         Group {
-            if let entity = tournamentEntity {
-                let t = entityToTournament(entity)
-                content(tournament: t)
-                    .onAppear { hydrateDraftsIfNeeded(from: t) }
-                    .onChange(of: t.teams.map(\.id)) { _, _ in hydrateDraftsIfNeeded(from: t) }
+            if let entity = entity {
+                content(entity: entity)
+                    .onAppear { hydrateDraftsIfNeeded(from: entity) }
+                    .onChange(of: entity.teams.map(\.id)) { _, _ in
+                        hydrateDraftsIfNeeded(from: entity)
+                    }
             } else {
                 Text("Tournament not found")
                     .foregroundStyle(.secondary)
@@ -43,15 +42,15 @@ struct TeamSetupView: View {
         .frame(minWidth: 820, minHeight: 520)
     }
 
-    private func content(tournament: Tournament) -> some View {
+    private func content(entity: TournamentEntity) -> some View {
         VStack(spacing: 12) {
-            header(tournament: tournament)
+            header(entity: entity)
 
             HStack(spacing: 12) {
-                rulesCard(tournament: tournament)
+                rulesCard(entity: entity)
                     .frame(width: 300)
 
-                teamsCard(tournament: tournament)
+                teamsCard(entity: entity)
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
@@ -59,12 +58,12 @@ struct TeamSetupView: View {
         .padding(.top, 10)
     }
 
-    private func header(tournament: Tournament) -> some View {
+    private func header(entity: TournamentEntity) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Team Setup")
                     .font(.system(size: 22, weight: .bold, design: .rounded))
-                Text(tournament.name)
+                Text(entity.name)
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -72,16 +71,16 @@ struct TeamSetupView: View {
         .padding(.horizontal, 16)
     }
 
-    private func rulesCard(tournament: Tournament) -> some View {
+    private func rulesCard(entity: TournamentEntity) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Rules")
                 .font(.headline)
 
-            ruleRow("Max Teams", "\(tournament.rules.maxTeams)")
-            ruleRow("Current Teams", "\(tournament.teams.count)")
-            ruleRow("Team Budget", "₹\(tournament.rules.maxTeamBudget)")
-            ruleRow("Max Players/Team", "\(tournament.rules.maxPlayersPerTeam)")
-            ruleRow("Owner can be player", tournament.rules.ownerCanBePlayer ? "Yes" : "No")
+            ruleRow("Max Teams", "\(entity.maxTeams)")
+            ruleRow("Current Teams", "\(entity.teams.count)")
+            ruleRow("Team Budget", "₹\(entity.maxTeamBudget)")
+            ruleRow("Max Players/Team", "\(entity.maxPlayersPerTeam)")
+            ruleRow("Owner can be player", entity.ownerCanBePlayer ? "Yes" : "No")
 
             Spacer()
         }
@@ -94,13 +93,13 @@ struct TeamSetupView: View {
         )
     }
 
-    private func teamsCard(tournament: Tournament) -> some View {
+    private func teamsCard(entity: TournamentEntity) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Teams")
                     .font(.headline)
                 Spacer()
-                Text("\(tournament.teams.count)/\(tournament.rules.maxTeams)")
+                Text("\(entity.teams.count)/\(entity.maxTeams)")
                     .foregroundStyle(.secondary)
             }
 
@@ -109,41 +108,33 @@ struct TeamSetupView: View {
                     .textFieldStyle(.roundedBorder)
 
                 Button {
-                    addTeam(tournament)
+                    addTeam(to: entity)
                 } label: {
                     Label("Add", systemImage: "plus")
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!canAddTeam(tournament))
+                .disabled(!canAddTeam(entity))
             }
 
             List {
-                ForEach(tournament.teams) { team in
-                    TeamRow(
-                        tournament: tournament,
+                ForEach(entity.teams) { team in
+                    TeamRowEntity(
+                        tournament: entity,
                         team: team,
                         draft: Binding(
-                            get: { drafts[team.id] ?? TeamDraft.defaults(for: tournament, team: team) },
+                            get: { drafts[team.id] ?? TeamDraft.defaults(for: entity, team: team) },
                             set: { drafts[team.id] = $0 }
                         ),
-                        onApply: { applyEdits(tournament: tournament, teamId: team.id) },
-                        onDelete: { deleteTeam(tournament, teamId: team.id) }
+                        onApply: { applyEdits(tournament: entity, team: team) },
+                        onDelete: { deleteTeam(tournament: entity, team: team) }
                     )
                     .padding(.vertical, 6)
                 }
                 .onDelete { indexSet in
-                    var updated = tournament
-                    let deletingTeams = indexSet.map { updated.teams[$0] }
-                    updated.teams.remove(atOffsets: indexSet)
-
-                    // also delete linked owner players if any
-                    for t in deletingTeams {
-                        if let ownerId = t.ownerPlayerId {
-                            updated.players.removeAll { $0.id == ownerId }
-                        }
+                    for idx in indexSet {
+                        let team = entity.teams[idx]
+                        deleteTeam(tournament: entity, team: team)
                     }
-
-                    save(updated)
                 }
             }
 
@@ -167,159 +158,138 @@ struct TeamSetupView: View {
         .font(.system(size: 13, weight: .semibold, design: .rounded))
     }
 
-    private func canAddTeam(_ tournament: Tournament) -> Bool {
-        tournament.teams.count < tournament.rules.maxTeams &&
+    private func canAddTeam(_ entity: TournamentEntity) -> Bool {
+        entity.teams.count < entity.maxTeams &&
         !newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-    
-    private func save(_ updated: Tournament) {
-        do {
-            let persistence = TournamentPersistence(context: context)
-            try persistence.saveTournament(updated)
-        } catch {
-            print("Save failed:", error)
-        }
-    }
 
-    private func addTeam(_ tournament: Tournament) {
+    private func addTeam(to entity: TournamentEntity) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        guard tournament.teams.count < tournament.rules.maxTeams else { return }
+        guard entity.teams.count < entity.maxTeams else { return }
 
-        var updated = tournament
-        let teamId = UUID()
-
-        var team = Team(
-            id: teamId,
+        let team = TeamEntity(
+            id: UUID(),
             name: trimmed,
-            totalBudget: updated.rules.maxTeamBudget,
-            remainingBudget: updated.rules.maxTeamBudget,
-            maxPlayers: updated.rules.maxPlayersPerTeam,
-            players: []
+            totalBudget: entity.maxTeamBudget,
+            remainingBudget: entity.maxTeamBudget,
+            maxPlayers: entity.maxPlayersPerTeam,
+            logoData: nil
         )
-        team.logoData = nil
-        team.ownerPlayerId = nil
 
-        // If owner can be player, create placeholder owner draft defaults immediately
-        updated.teams.append(team)
-        save(updated)
+        entity.teams.append(team)
 
-        drafts[teamId] = TeamDraft.defaults(for: updated, team: team)
+        do { try context.save() }
+        catch { print("Save failed:", error) }
+
+        drafts[team.id] = TeamDraft.defaults(for: entity, team: team)
         newName = ""
     }
+    
+    private func deleteTeam(tournament: TournamentEntity, team: TeamEntity) {
+        tournament.teams.removeAll { $0.id == team.id }
+        context.delete(team) // optional but good if not cascaded automatically
 
-    private func deleteTeam(_ tournament: Tournament, teamId: UUID) {
-        var updated = tournament
+        do { try context.save() }
+        catch { print("Save failed:", error) }
 
-        if let team = updated.teams.first(where: { $0.id == teamId }),
-           let ownerId = team.ownerPlayerId {
-            updated.players.removeAll { $0.id == ownerId }
-        }
-
-        updated.teams.removeAll { $0.id == teamId }
-        save(updated)
-        drafts[teamId] = nil
+        drafts[team.id] = nil
     }
 
-    private func hydrateDraftsIfNeeded(from tournament: Tournament) {
-        // keep drafts for existing teams, create missing
+    private func hydrateDraftsIfNeeded(from tournament: TournamentEntity) {
         for team in tournament.teams {
             if drafts[team.id] == nil {
                 drafts[team.id] = TeamDraft.defaults(for: tournament, team: team)
             }
         }
-        // remove drafts for deleted teams
         let ids = Set(tournament.teams.map(\.id))
         drafts = drafts.filter { ids.contains($0.key) }
     }
 
-    private func applyEdits(tournament: Tournament, teamId: UUID) {
-        guard var updated = store.tournaments.first(where: { $0.id == tournament.id }) else { return }
-        guard let idx = updated.teams.firstIndex(where: { $0.id == teamId }) else { return }
-        guard let draft = drafts[teamId] else { return }
+    private func applyEdits(tournament: TournamentEntity, team: TeamEntity) {
+        let ownerName = drafts[team.id]?.ownerName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
-        // Update team fields
-        updated.teams[idx].name = draft.teamName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? updated.teams[idx].name
-            : draft.teamName.trimmingCharacters(in: .whitespacesAndNewlines)
-        updated.teams[idx].logoData = draft.logoData
+        // If owner name cleared -> remove owner player
+        if ownerName.isEmpty {
+            if let ownerId = team.ownerPlayerId,
+               let owner = tournament.players.first(where: { $0.id == ownerId }) {
 
-        // Owner-as-player behavior
-        if updated.rules.ownerCanBePlayer {
-            let ownerName = draft.ownerName.trimmingCharacters(in: .whitespacesAndNewlines)
-
-            // if owner name is empty, remove owner player if it exists
-            if ownerName.isEmpty {
-                if let ownerId = updated.teams[idx].ownerPlayerId {
-                    // refund budget if owner was previously charged as a player
-                    if let owner = updated.players.first(where: { $0.id == ownerId }),
-                       let price = owner.soldPrice {
-                        updated.teams[idx].remainingBudget += price
-                    }
-
-                    updated.players.removeAll { $0.id == ownerId }
-                    updated.teams[idx].players.removeAll { $0 == ownerId }
-                    updated.teams[idx].ownerPlayerId = nil
-                }
-                save(updated)
-                return
-            }
-
-            // Decide owner price default (never blank)
-            let minStart = max(updated.rules.minBasePrice, updated.rules.openingBid)
-            let ownerPrice = max(draft.ownerPrice ?? minStart, minStart)
-
-            // update existing owner player if any
-            if let ownerId = updated.teams[idx].ownerPlayerId,
-               let pIdx = updated.players.firstIndex(where: { $0.id == ownerId }) {
-
-                // refund old then apply new (keeps remainingBudget correct)
-                if let old = updated.players[pIdx].soldPrice {
-                    updated.teams[idx].remainingBudget += old
+                // Refund if you had charged
+                if let price = owner.soldPrice {
+                    team.remainingBudget += price
                 }
 
-                updated.players[pIdx].name = ownerName
-                updated.players[pIdx].basePrice = ownerPrice
-                updated.players[pIdx].role = draft.ownerRole
-                updated.players[pIdx].soldToTeamId = updated.teams[idx].id
-                updated.players[pIdx].soldPrice = ownerPrice
-
-                // charge new
-                updated.teams[idx].remainingBudget -= ownerPrice
-
-            } else {
-                // create new owner player
-                let ownerId = UUID()
-                let owner = Player(id: ownerId,
-                                   name: ownerName,
-                                   basePrice: ownerPrice,
-                                   role: draft.ownerRole,imageData: nil,
-                                   soldToTeamId: updated.teams[idx].id,
-                                   soldPrice: ownerPrice
-                )
-                updated.players.append(owner)
-                updated.teams[idx].ownerPlayerId = ownerId
-                updated.teams[idx].players.append(ownerId)
-                updated.teams[idx].remainingBudget -= ownerPrice
+                // Remove from team + tournament
+                team.playerIds.removeAll { $0 == ownerId }
+                tournament.players.removeAll { $0.id == ownerId }
+                team.ownerPlayerId = nil
             }
+
+            try? context.save()
+            return
         }
 
-        save(updated)
-    }
-    
-    private func entityToTournament(_ entity: TournamentEntity) -> Tournament {
-        TournamentPersistence(context: context).toStruct(entity)
+        // Owner exists -> create or update
+        let minStart = max(tournament.minBasePrice, tournament.openingBid)
+        let ownerPrice = max(drafts[team.id]?.ownerPrice ?? minStart, minStart)
+        let ownerRole = drafts[team.id]?.ownerRole ?? .allRounder
+
+        if let ownerId = team.ownerPlayerId,
+           let owner = tournament.players.first(where: { $0.id == ownerId }) {
+
+            // Refund old
+            if let old = owner.soldPrice {
+                team.remainingBudget += old
+            }
+
+            // Update player
+            owner.name = ownerName
+            owner.basePrice = ownerPrice
+            owner.roleRaw = ownerRole.rawValue
+            owner.soldToTeamId = team.id
+            owner.soldPrice = ownerPrice
+            owner.isOwner = true
+
+            // Charge new
+            team.remainingBudget -= ownerPrice
+
+            // Ensure player is included in team list
+            if !team.playerIds.contains(ownerId) {
+                team.playerIds.append(ownerId)
+            }
+
+        } else {
+            // Create new owner player
+            let ownerId = UUID()
+            let owner = PlayerEntity(
+                id: ownerId,
+                name: ownerName,
+                basePrice: ownerPrice,
+                roleRaw: ownerRole.rawValue,
+                imageData: nil
+            )
+            owner.soldToTeamId = team.id
+            owner.soldPrice = ownerPrice
+            owner.isOwner = true
+
+            tournament.players.append(owner)
+            team.ownerPlayerId = ownerId
+            team.playerIds.append(ownerId)
+
+            team.remainingBudget -= ownerPrice
+        }
+
+        try? context.save()
     }
 }
 
 // MARK: - Team row
 
-private struct TeamRow: View {
-    let tournament: Tournament
-    let team: Team
+private struct TeamRowEntity: View {
+    let tournament: TournamentEntity
+    let team: TeamEntity
 
     @Binding var draft: TeamDraft
-
     let onApply: () -> Void
     let onDelete: () -> Void
 
@@ -327,7 +297,6 @@ private struct TeamRow: View {
         VStack(alignment: .leading, spacing: 10) {
             topRow
 
-            // Editable block
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     TextField("Team name", text: $draft.teamName)
@@ -336,34 +305,23 @@ private struct TeamRow: View {
                     TeamLogoPicker(logoData: $draft.logoData)
                 }
 
-                if tournament.rules.ownerCanBePlayer {
+                if tournament.ownerCanBePlayer {
                     ownerBlock
                 }
             }
             .padding(12)
             .background(Color.white.opacity(0.04))
             .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
-            )
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08), lineWidth: 1))
 
             HStack {
-                Button {
-                    onApply()
-                } label: {
-                    Label("Apply", systemImage: "checkmark")
-                }
-                .buttonStyle(.borderedProminent)
+                Button { onApply() } label: { Label("Apply", systemImage: "checkmark") }
+                    .buttonStyle(.borderedProminent)
 
                 Spacer()
 
-                Button(role: .destructive) {
-                    onDelete()
-                } label: {
-                    Label("Delete Team", systemImage: "trash")
-                }
-                .buttonStyle(.bordered)
+                Button(role: .destructive) { onDelete() } label: { Label("Delete Team", systemImage: "trash") }
+                    .buttonStyle(.bordered)
             }
         }
     }
@@ -376,7 +334,7 @@ private struct TeamRow: View {
                 Text(team.name)
                     .font(.system(size: 14, weight: .semibold, design: .rounded))
 
-                Text("Budget ₹\(team.remainingBudget) / ₹\(team.totalBudget) • Players \(team.players.count)/\(team.maxPlayers)")
+                Text("Budget ₹\(team.remainingBudget) / ₹\(team.totalBudget) • Players \(team.playerIds.count)/\(team.maxPlayers)")
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(.secondary)
             }
@@ -406,10 +364,6 @@ private struct TeamRow: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 90)
             }
-
-            Text("Owner price will be applied immediately as a pre-sold player to this team.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
         }
     }
 }
@@ -432,21 +386,21 @@ private struct TeamDraft: Equatable {
         return Int(cleaned)
     }
 
-    static func defaults(for tournament: Tournament, team: Team) -> TeamDraft {
-        let minStart = max(tournament.rules.minBasePrice, tournament.rules.openingBid)
+    static func defaults(for tournament: TournamentEntity, team: TeamEntity) -> TeamDraft {
+        let minStart = max(tournament.minBasePrice, tournament.openingBid)
 
-        // If owner exists already, hydrate it
-        let owner: Player? = {
-            guard let ownerId = team.ownerPlayerId else { return nil }
-            return tournament.players.first(where: { $0.id == ownerId })
-        }()
+        // If you have ownerPlayerId/playerIds on TeamEntity, use them.
+        // Otherwise just keep it empty until you add owner-player persistence.
+        let ownerName = ""
+        let ownerRole: PlayerRole = .allRounder
+        let ownerPrice = minStart
 
         return TeamDraft(
             teamName: team.name,
             logoData: team.logoData,
-            ownerName: owner?.name ?? "",
-            ownerRole: owner?.role ?? .allRounder,
-            ownerPriceText: "\(owner?.soldPrice ?? minStart)"
+            ownerName: ownerName,
+            ownerRole: ownerRole,
+            ownerPriceText: "\(ownerPrice)"
         )
     }
 }

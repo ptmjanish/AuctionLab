@@ -17,13 +17,32 @@ struct RootView: View {
     private var tournaments: [TournamentEntity]
 
     @State private var showCreate = false
+    
+    @State private var editingTournament: TournamentEntity? = nil
+    @State private var showEdit = false
 
     var body: some View {
         NavigationSplitView {
             List(selection: $store.selectedTournamentId) {
                 ForEach(tournaments) { t in
                     Text(t.name)
-                        .tag(t.id as UUID?) // 👈 IMPORTANT: match Optional UUID selection type
+                        .tag(t.id as UUID?)
+                        .contextMenu {
+                            Button {
+                                editingTournament = t
+                                showEdit = true
+                            } label: {
+                                Label("Edit", systemImage: "pencil")
+                            }
+                            
+                            Divider()
+                            
+                            Button(role: .destructive) {
+                                deleteTournament(t)
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
                 }
                 .onDelete(perform: deleteTournaments)
             }
@@ -40,7 +59,7 @@ struct RootView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(t.name)
                         .font(.title)
-
+                    
                     HStack(spacing: 10) {
                         Button("Setup Teams") { store.openWindow(.teams(t.id)) }
                         Button("Setup Players") { store.openWindow(.players(t.id)) }
@@ -65,7 +84,7 @@ struct RootView: View {
             openWindow(value: route)
             store.routeToOpen = nil
         }
-
+        
         // ✅ Better than onAppear: runs when tournaments actually arrive/refresh
         .task { ensureSelection() }
         .onChange(of: tournaments.map(\.id)) { _, _ in
@@ -77,6 +96,19 @@ struct RootView: View {
                 store.selectedTournamentId = tournaments.first?.id
             }
         }
+    }
+    
+    private func deleteTournament(_ t: TournamentEntity) {
+        // If current selection is being deleted, clear it first
+        if store.selectedTournamentId == t.id {
+            store.selectedTournamentId = nil
+        }
+
+        context.delete(t)
+        try? context.save()
+
+        // Reselect something sensible
+        store.selectedTournamentId = tournaments.first(where: { $0.id != t.id })?.id
     }
 
     private var selectedTournament: TournamentEntity? {

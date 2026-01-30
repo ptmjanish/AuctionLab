@@ -60,37 +60,46 @@ final class AuctionEngine {
     /// Priority: fresh unsold players not in unsoldPool, then unsoldPool.
     func drawNextPlayer() throws {
         let state = tournament.auctionState
-        
+
         pushAction(.drawPlayer(
             previousPlayerId: state.currentPlayerId,
             previousBid: state.currentBid,
             previousLeader: state.leadingTeamId
         ))
         try validateRules()
-        
+
         // Enforce: must resolve current staged player first
         if tournament.auctionState.currentPlayerId != nil {
             throw AuctionEngineError.roundActiveMustResolve
         }
-        
+
         snapshotStage()
-        
-        let nextId: UUID?
-        
-        let fresh = tournament.players
-            .filter { $0.soldToTeamId == nil }
+
+        // ✅ owner players should NEVER be in draw pool
+        let ownerIds = Set(tournament.teams.compactMap(\.ownerPlayerId))
+
+        let candidatesFresh = tournament.players
+            .filter { $0.soldToTeamId == nil }          // not sold
+            .filter { !ownerIds.contains($0.id) }       // not an owner player
             .map(\.id)
-            .filter { !tournament.auctionState.unsoldPool.contains($0) }
-        
-        if let pick = fresh.randomElement() {
+            .filter { !tournament.auctionState.unsoldPool.contains($0) } // not in unsold retry pool
+
+        let nextId: UUID?
+
+        if let pick = candidatesFresh.randomElement() {
             nextId = pick
-        } else if let pick = tournament.auctionState.unsoldPool.randomElement() {
-            nextId = pick
-            tournament.auctionState.unsoldPool.remove(pick) // give it a chance now
         } else {
-            nextId = nil
+            // Also sanitize unsoldPool so it doesn't contain owners
+            let retryPool = tournament.auctionState.unsoldPool.subtracting(ownerIds)
+
+            if let pick = retryPool.randomElement() {
+                nextId = pick
+                tournament.auctionState.unsoldPool.remove(pick) // give it a chance now
+            } else {
+                nextId = nil
+            }
         }
-        
+
         setStage(playerId: nextId)
     }
 
