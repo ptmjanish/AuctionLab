@@ -14,6 +14,8 @@ struct Team: Identifiable, Equatable {
     var remainingBudget: Int
     var maxPlayers: Int
     var players: [UUID] = []
+    var ownerPlayerId: UUID? = nil
+    var logoData: Data? = nil
 
     var playersLeft: Int { max(0, maxPlayers - players.count) }
 }

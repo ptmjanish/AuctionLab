@@ -14,6 +14,7 @@ import Combine
 final class TournamentStore: ObservableObject {
     @Published private(set) var tournaments: [Tournament] = []
     @Published var selectedTournamentId: UUID? = nil
+    @Published var routeToOpen: WindowRoute? = nil
 
     func add(_ tournament: Tournament) {
         tournaments.insert(tournament, at: 0)
@@ -25,6 +26,10 @@ final class TournamentStore: ObservableObject {
         if selectedTournamentId == tournament.id {
             selectedTournamentId = tournaments.first?.id
         }
+    }
+    
+    func openWindow(_ route: WindowRoute) {
+        routeToOpen = route
     }
 
     var selectedTournament: Tournament? {

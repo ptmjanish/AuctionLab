@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import Combine
 
 @main
 struct AuctionLabMacApp: App {
@@ -17,16 +18,17 @@ struct AuctionLabMacApp: App {
                 .environmentObject(store)
         }
 
-        WindowGroup("Auction", id: "auction", for: UUID.self) { tournamentId in
-            if let id = tournamentId.wrappedValue {
-                AuctionDashboardView(tournamentId: id)
-                    .environmentObject(store)
-            } else {
-                Text("No tournament selected")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        WindowGroup(for: WindowRoute.self) { $route in
+            switch route {
+            case .teams(let id):
+                TeamSetupView(tournamentId: id).environmentObject(store)
+            case .players(let id):
+                PlayerSetupView(tournamentId: id).environmentObject(store)
+            case .auction(let id):
+                AuctionDashboardView(tournamentId: id).environmentObject(store)
+            case .none:
+                Text("No window")
             }
         }
-        .defaultSize(width: 1200, height: 760)
     }
 }
-

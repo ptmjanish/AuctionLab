@@ -21,6 +21,7 @@ enum AuctionEngineError: Error, LocalizedError {
     case noLeadingTeam
     case nothingToUndo
     case noBidToUndo
+    case roundActiveMustResolve   // NEW: staged player must be resolved before draw/select
 
     var errorDescription: String? {
         switch self {
@@ -37,10 +38,10 @@ enum AuctionEngineError: Error, LocalizedError {
         case .noLeadingTeam: return "No leading team to finalize."
         case .nothingToUndo: return "Nothing to undo."
         case .noBidToUndo: return "No bid to undo."
+        case .roundActiveMustResolve: return "Resolve current player first (Sell/Unsold) or Skip manually."
         }
     }
 }
-
 
 /// Tournament, Player, Team, AuctionState are expected.
 /// If yours differ slightly, adjust names/fields accordingly.
@@ -50,7 +51,7 @@ final class AuctionEngine {
 
     init(tournament: Tournament) {
         self.tournament = tournament
-        validateRules()
+        try? validateRules() // don’t crash the app; errors will surface when used
     }
 
     // MARK: - Public API
@@ -58,13 +59,14 @@ final class AuctionEngine {
     /// Picks the next player to auction using tournament's remaining pool.
     /// Priority: fresh unsold players not in unsoldPool, then unsoldPool.
     func drawNextPlayer() throws {
-        let state = tournament.auctionState
+        try validateRules()
 
-        // Snapshot for undo
-        pushAction(.drawPlayer(previousPlayerId: state.currentPlayerId))
-        pushAction(.drawPlayer(
-            previousPlayerId: state.currentPlayerId
-        ))
+        // Enforce: must resolve current staged player first
+        if tournament.auctionState.currentPlayerId != nil {
+            throw AuctionEngineError.roundActiveMustResolve
+        }
+
+        snapshotStage()
 
         let nextId: UUID?
 
@@ -82,18 +84,43 @@ final class AuctionEngine {
             nextId = nil
         }
 
-        tournament.auctionState.currentPlayerId = nextId
-        tournament.auctionState.leadingTeamId = nil
-        tournament.auctionState.currentBid = 0
+        setStage(playerId: nextId)
+    }
 
-        if let id = nextId, let player = playerById(id) {
-            tournament.auctionState.currentBid = minimumStartBid(for: player)
+    /// Manually select a player from pool (allowed only when no active round).
+    /// Starts immediately at minimum bid.
+    func selectPlayer(_ playerId: UUID) throws {
+        try validateRules()
+
+        if tournament.auctionState.currentPlayerId != nil {
+            throw AuctionEngineError.roundActiveMustResolve
         }
+
+        snapshotStage()
+
+        guard let p = playerById(playerId) else { throw AuctionEngineError.playerNotFound }
+        guard p.soldToTeamId == nil else { throw AuctionEngineError.playerAlreadySold }
+
+        tournament.auctionState.unsoldPool.remove(playerId)
+        setStage(playerId: playerId)
+    }
+
+    /// Skip current player WITHOUT marking sold/unsold.
+    /// Must be manually confirmed in UI (you already do that).
+    func skipCurrentPlayer() throws {
+        try validateRules()
+
+        guard tournament.auctionState.currentPlayerId != nil else { return }
+
+        snapshotStage()
+        setStage(playerId: nil) // clears stage
     }
 
     /// Places a bid for the current player.
     /// - isCustom: if true, `amount` is the absolute bid; else it's an increment.
     func placeBid(teamId: UUID, amount: Int, isCustom: Bool) throws {
+        try validateRules()
+
         guard let playerId = tournament.auctionState.currentPlayerId else {
             throw AuctionEngineError.playerNotSelected
         }
@@ -101,7 +128,6 @@ final class AuctionEngine {
         guard player.soldToTeamId == nil else { throw AuctionEngineError.playerAlreadySold }
         guard let teamIndex = teamIndexById(teamId) else { throw AuctionEngineError.teamNotFound }
 
-        // must have slots
         if tournament.teams[teamIndex].playersLeft <= 0 {
             throw AuctionEngineError.teamNoSlots
         }
@@ -111,17 +137,13 @@ final class AuctionEngine {
 
         let minStart = minimumStartBid(for: player)
 
-        // min bid rule
         if proposed < minStart {
             throw AuctionEngineError.bidTooLow(min: minStart)
         }
-
-        // must increase
         if proposed <= current {
             throw AuctionEngineError.bidMustIncrease(current: current)
         }
 
-        // increment rule: (proposed - minStart) must be multiple of increment
         let step = tournament.rules.bidIncrement
         if step > 0 {
             let delta = proposed - minStart
@@ -130,12 +152,10 @@ final class AuctionEngine {
             }
         }
 
-        // budget rule
         if proposed > tournament.teams[teamIndex].remainingBudget {
             throw AuctionEngineError.teamNoBudget
         }
 
-        // record action for undo
         let event = BidEvent(
             playerId: playerId,
             teamId: teamId,
@@ -145,26 +165,23 @@ final class AuctionEngine {
         )
         pushAction(.placeBid(event))
 
-        // apply
         tournament.auctionState.currentBid = proposed
         tournament.auctionState.leadingTeamId = teamId
     }
 
-    /// Undo the last bid (only). This skips over non-bid actions.
+    /// Undo last bid ONLY (must be the last action).
     func undoLastBid() throws {
-        // Find last bid action
-        guard let idx = tournament.auctionState.actionHistory.lastIndex(where: {
-            if case .placeBid = $0 { return true }
-            return false
-        }) else {
+        guard let last = tournament.auctionState.actionHistory.last else {
             throw AuctionEngineError.noBidToUndo
         }
-
-        let action = tournament.auctionState.actionHistory.remove(at: idx)
+        guard case .placeBid = last else {
+            throw AuctionEngineError.noBidToUndo
+        }
+        let action = tournament.auctionState.actionHistory.removeLast()
         revert(action)
     }
 
-    /// Undo the very last action (bid/sale/unsold/draw).
+    /// Undo the very last action (bid/sale/unsold/stage change).
     func undoLastAction() throws {
         guard let action = tournament.auctionState.actionHistory.popLast() else {
             throw AuctionEngineError.nothingToUndo
@@ -174,6 +191,8 @@ final class AuctionEngine {
 
     /// Finalizes the current player sale to leading team at currentBid.
     func finalizeSale() throws {
+        try validateRules()
+
         guard let playerId = tournament.auctionState.currentPlayerId else {
             throw AuctionEngineError.playerNotSelected
         }
@@ -195,21 +214,19 @@ final class AuctionEngine {
 
         pushAction(.finalizeSale(playerId: playerId, teamId: teamId, price: price))
 
-        // Apply sale
         tournament.players[playerIndex].soldToTeamId = teamId
         tournament.players[playerIndex].soldPrice = price
 
         tournament.teams[teamIndex].players.append(playerId)
         tournament.teams[teamIndex].remainingBudget -= price
 
-        // Reset round state
-        tournament.auctionState.currentPlayerId = nil
-        tournament.auctionState.leadingTeamId = nil
-        tournament.auctionState.currentBid = 0
+        setStage(playerId: nil)
     }
 
     /// Marks the current player as unsold for later.
     func markUnsold() throws {
+        try validateRules()
+
         guard let playerId = tournament.auctionState.currentPlayerId else {
             throw AuctionEngineError.playerNotSelected
         }
@@ -219,11 +236,29 @@ final class AuctionEngine {
         pushAction(.markUnsold(playerId: playerId))
 
         tournament.auctionState.unsoldPool.insert(playerId)
+        setStage(playerId: nil)
+    }
 
-        // Reset round state
-        tournament.auctionState.currentPlayerId = nil
+    // MARK: - Stage helpers
+
+    private func snapshotStage() {
+        let s = tournament.auctionState
+        pushAction(.setStage(
+            previousPlayerId: s.currentPlayerId,
+            previousBid: s.currentBid,
+            previousLeader: s.leadingTeamId,
+            previousUnsoldPool: s.unsoldPool
+        ))
+    }
+
+    private func setStage(playerId: UUID?) {
+        tournament.auctionState.currentPlayerId = playerId
         tournament.auctionState.leadingTeamId = nil
         tournament.auctionState.currentBid = 0
+
+        if let id = playerId, let p = playerById(id) {
+            tournament.auctionState.currentBid = minimumStartBid(for: p)
+        }
     }
 
     // MARK: - Internal helpers
@@ -234,31 +269,28 @@ final class AuctionEngine {
 
     private func revert(_ action: AuctionAction) {
         switch action {
-        case .drawPlayer(let previousPlayerId):
-            tournament.auctionState.currentPlayerId = previousPlayerId
-//            tournament.auctionState.currentBid = previousBid
-//            tournament.auctionState.leadingTeamId = previousLeader
+        case .setStage(let prevPlayer, let prevBid, let prevLeader, let prevUnsold):
+            tournament.auctionState.currentPlayerId = prevPlayer
+            tournament.auctionState.currentBid = prevBid
+            tournament.auctionState.leadingTeamId = prevLeader
+            tournament.auctionState.unsoldPool = prevUnsold
 
         case .placeBid(let event):
-            // restore bid and leader
             tournament.auctionState.currentPlayerId = event.playerId
             tournament.auctionState.currentBid = event.previousBid
             tournament.auctionState.leadingTeamId = event.previousLeader
 
         case .finalizeSale(let playerId, let teamId, let price):
-            // revert player sale fields
             if let pIdx = playerIndexById(playerId) {
                 tournament.players[pIdx].soldToTeamId = nil
                 tournament.players[pIdx].soldPrice = nil
             }
-
-            // revert team roster and budget
             if let tIdx = teamIndexById(teamId) {
                 tournament.teams[tIdx].players.removeAll(where: { $0 == playerId })
                 tournament.teams[tIdx].remainingBudget += price
             }
 
-            // restore round to that player (as if sale never happened)
+            // Restore stage to the player
             tournament.auctionState.currentPlayerId = playerId
             tournament.auctionState.currentBid = price
             tournament.auctionState.leadingTeamId = teamId
@@ -266,32 +298,21 @@ final class AuctionEngine {
         case .markUnsold(let playerId):
             tournament.auctionState.unsoldPool.remove(playerId)
 
-            // restore round to that player (as if unsold never happened)
             if let p = playerById(playerId) {
                 tournament.auctionState.currentPlayerId = playerId
                 tournament.auctionState.currentBid = minimumStartBid(for: p)
                 tournament.auctionState.leadingTeamId = nil
             } else {
-                tournament.auctionState.currentPlayerId = nil
-                tournament.auctionState.currentBid = 0
-                tournament.auctionState.leadingTeamId = nil
+                setStage(playerId: nil)
             }
         }
     }
 
-    private func validateRules() {
+    private func validateRules() throws {
         let r = tournament.rules
-        if r.bidIncrement <= 0 {
-            // allow 0? no. it's a rules field, keep it sane.
-            fatalError(AuctionEngineError.tournamentMisconfigured("bidIncrement must be > 0").localizedDescription)
-        }
-        if r.openingBid < 0 {
-            fatalError(AuctionEngineError.tournamentMisconfigured("openingBid must be >= 0").localizedDescription)
-        }
-        if r.maxPlayersPerTeam <= 0 {
-            fatalError(AuctionEngineError.tournamentMisconfigured("maxPlayersPerTeam must be > 0").localizedDescription)
-        }
-        // You can add more here.
+        if r.bidIncrement <= 0 { throw AuctionEngineError.tournamentMisconfigured("bidIncrement must be > 0") }
+        if r.openingBid < 0 { throw AuctionEngineError.tournamentMisconfigured("openingBid must be >= 0") }
+        if r.maxPlayersPerTeam <= 0 { throw AuctionEngineError.tournamentMisconfigured("maxPlayersPerTeam must be > 0") }
     }
 
     private func minimumStartBid(for player: Player) -> Int {

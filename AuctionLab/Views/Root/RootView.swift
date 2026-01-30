@@ -34,77 +34,37 @@ struct RootView: View {
 
         } detail: {
             if let t = store.selectedTournament {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(t.name)
+                        .font(.title)
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(t.name)
-                            .font(.system(size: 34, weight: .black, design: .rounded))
-
-                        Text("Teams: \(t.teams.count)/\(t.rules.maxTeams)  •  Max Players/Team: \(t.rules.maxPlayersPerTeam)  •  Budget: ₹\(t.rules.maxTeamBudget)")
-                            .foregroundStyle(.secondary)
-                            .font(.subheadline)
+                    HStack(spacing: 10) {
+                        Button("Setup Teams") {
+                            store.openWindow(.teams(t.id))
+                        }
+                        Button("Setup Players") {
+                            store.openWindow(.players(t.id))
+                        }
+                        Button("Open Auction") {
+                            store.openWindow(.auction(t.id))
+                        }
                     }
-
-                    HStack(spacing: 12) {
-                        Button {
-                            showTeamSetup = true
-                        } label: {
-                            Label("Setup Teams", systemImage: "person.3.fill")
-                        }
-                        .buttonStyle(.borderedProminent)
-
-                        Button {
-                            showPlayerSetup = true
-                        } label: {
-                            Label("Setup Players", systemImage: "person.crop.circle.badge.plus")
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(t.teams.count < 2) // optional: require teams first
-                        .sheet(isPresented: $showPlayerSetup) {
-                            PlayerSetupView(tournamentId: t.id)
-                                .environmentObject(store)
-                        }
-                        
-                        Button {
-                            openWindow(id: "auction", value: t.id)
-                        } label: {
-                            Label("Open Auction Window", systemImage: "rectangle.on.rectangle")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(t.teams.count < 2 || t.players.isEmpty)
-                    }
-
-                    Divider()
-
-                    // Quick status / next steps
-                    GroupBox("Next Steps") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("1. Setup Teams")
-                            Text("2. Setup Players")
-                            Text("3. Start Auction (Dashboard)")
-                        }
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    Spacer()
                 }
-                .padding(20)
-                .sheet(isPresented: $showTeamSetup) {
-                    TeamSetupView(tournamentId: t.id)
-                        .environmentObject(store)
-                }
-
+                .padding()
             } else {
                 Text("Create or select a tournament")
                     .font(.title2)
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .sheet(isPresented: $showCreate) {
             CreateTournamentView()
                 .environmentObject(store)
+        }
+        .onChange(of: store.routeToOpen) { _, route in
+            guard let route else { return }
+            openWindow(value: route)
+            store.routeToOpen = nil // IMPORTANT: reset
         }
     }
 }
