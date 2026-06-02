@@ -38,6 +38,7 @@ struct Player: Identifiable, Equatable, Codable {
 
     var soldToTeamId: UUID? = nil
     var soldPrice: Int? = nil
+    var isOwner: Bool = false
 }
 
 

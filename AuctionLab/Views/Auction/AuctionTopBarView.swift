@@ -13,6 +13,8 @@ struct AuctionTopBarView: View {
     let currentPlayerName: String?
     let leadingTeamName: String?
     let bid: Int
+    
+    let onShowTeams: () -> Void
 
     var body: some View {
         HStack(spacing: 14) {
@@ -34,6 +36,13 @@ struct AuctionTopBarView: View {
                     .font(.system(size: 14, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.9))
                     .lineLimit(1)
+                
+                Button {
+                    onShowTeams()
+                } label: {
+                    Label("Teams", systemImage: "person.3.fill")
+                }
+                .buttonStyle(.bordered)
             }
 
             Spacer()

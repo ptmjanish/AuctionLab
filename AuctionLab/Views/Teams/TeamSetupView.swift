@@ -168,13 +168,15 @@ struct TeamSetupView: View {
         guard !trimmed.isEmpty else { return }
         guard entity.teams.count < entity.maxTeams else { return }
 
+        let newIndex = entity.teams.count
         let team = TeamEntity(
             id: UUID(),
             name: trimmed,
             totalBudget: entity.maxTeamBudget,
             remainingBudget: entity.maxTeamBudget,
             maxPlayers: entity.maxPlayersPerTeam,
-            logoData: nil
+            logoData: nil,
+            colorHex: Theme.teamColorHex(forIndex: newIndex)
         )
 
         entity.teams.append(team)

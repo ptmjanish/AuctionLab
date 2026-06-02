@@ -66,35 +66,34 @@ final class AuctionEngine {
             previousBid: state.currentBid,
             previousLeader: state.leadingTeamId
         ))
+
         try validateRules()
 
-        // Enforce: must resolve current staged player first
         if tournament.auctionState.currentPlayerId != nil {
             throw AuctionEngineError.roundActiveMustResolve
         }
 
         snapshotStage()
 
-        // ✅ owner players should NEVER be in draw pool
-        let ownerIds = Set(tournament.teams.compactMap(\.ownerPlayerId))
-
-        let candidatesFresh = tournament.players
-            .filter { $0.soldToTeamId == nil }          // not sold
-            .filter { !ownerIds.contains($0.id) }       // not an owner player
+        let fresh = tournament.players
+            .filter { $0.soldToTeamId == nil }
+            .filter { $0.isOwner == false }                       // ✅ the real filter
             .map(\.id)
-            .filter { !tournament.auctionState.unsoldPool.contains($0) } // not in unsold retry pool
+            .filter { !tournament.auctionState.unsoldPool.contains($0) }
 
         let nextId: UUID?
 
-        if let pick = candidatesFresh.randomElement() {
+        if let pick = fresh.randomElement() {
             nextId = pick
         } else {
-            // Also sanitize unsoldPool so it doesn't contain owners
-            let retryPool = tournament.auctionState.unsoldPool.subtracting(ownerIds)
+            // also strip owners out of retry pool
+            let retryPool = tournament.auctionState.unsoldPool.filter { id in
+                !(tournament.players.first(where: { $0.id == id })?.isOwner ?? false)
+            }
 
             if let pick = retryPool.randomElement() {
                 nextId = pick
-                tournament.auctionState.unsoldPool.remove(pick) // give it a chance now
+                tournament.auctionState.unsoldPool.remove(pick)
             } else {
                 nextId = nil
             }
@@ -156,9 +155,9 @@ final class AuctionEngine {
         if proposed < minStart {
             throw AuctionEngineError.bidTooLow(min: minStart)
         }
-        if proposed <= current {
-            throw AuctionEngineError.bidMustIncrease(current: current)
-        }
+//        if proposed <= current {
+//            throw AuctionEngineError.bidMustIncrease(current: current)
+//        }
 
         let step = tournament.rules.bidIncrement
         if step > 0 {

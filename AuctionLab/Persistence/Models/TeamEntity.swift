@@ -4,7 +4,9 @@
 //
 //  Created by Mohammed Janish on 30/01/26.
 //
-
+//  Added: colorHex — persisted stable jersey color. Optional so existing
+//  stored teams (created before this field) load fine as nil.
+//
 
 import Foundation
 import SwiftData
@@ -17,10 +19,9 @@ final class TeamEntity {
     var remainingBudget: Int
     var maxPlayers: Int
 
-    // Optional logo
     var logoData: Data?
+    var colorHex: String?
 
-    // Store player ids (simple)
     var ownerPlayerId: UUID?
     var playerIds: [UUID] = []
 
@@ -30,7 +31,8 @@ final class TeamEntity {
         totalBudget: Int,
         remainingBudget: Int,
         maxPlayers: Int,
-        logoData: Data? = nil
+        logoData: Data? = nil,
+        colorHex: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -38,5 +40,6 @@ final class TeamEntity {
         self.remainingBudget = remainingBudget
         self.maxPlayers = maxPlayers
         self.logoData = logoData
+        self.colorHex = colorHex
     }
 }

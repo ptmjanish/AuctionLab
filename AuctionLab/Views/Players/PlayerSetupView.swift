@@ -15,6 +15,8 @@ struct PlayerSetupView: View {
 
     @State private var showAdd = false
     @State private var editingPlayer: Player? = nil
+    @State private var showBulkPrice = false
+    @State private var bulkPriceText = ""
 
     // Cache the loaded tournament struct for this screen
     @State private var tournament: Tournament? = nil
@@ -113,7 +115,22 @@ struct PlayerSetupView: View {
                 onCancel: { editingPlayer = nil }
             )
         }
-    }
+        .alert("Set base price for all players", isPresented: $showBulkPrice) {
+            TextField("Amount", text: $bulkPriceText)
+            Button("Cancel", role: .cancel) { }
+            Button("Apply") {
+                let cleaned = bulkPriceText
+                    .replacingOccurrences(of: "₹", with: "")
+                    .replacingOccurrences(of: ",", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let minBase = tournament.rules.minBasePrice
+                if let v = Int(cleaned), v >= minBase {
+                    applyBulkBasePrice(v)
+                }
+            }
+        } message: {
+            Text("Minimum is ₹\(tournament.rules.minBasePrice). This overwrites every player's base price.")
+        }    }
 
     private func header(tournament: Tournament) -> some View {
         HStack {
@@ -125,6 +142,14 @@ struct PlayerSetupView: View {
             }
 
             Spacer()
+            
+            Button {
+                bulkPriceText = "\(tournament.rules.minBasePrice)"
+                showBulkPrice = true
+            } label: {
+                Label("Bulk Base Price", systemImage: "arrow.up.arrow.down.circle")
+            }
+            .buttonStyle(.bordered)
 
             Button {
                 showAdd = true
@@ -134,6 +159,17 @@ struct PlayerSetupView: View {
             .buttonStyle(.borderedProminent)
         }
         .padding(16)
+    }
+    
+    @MainActor
+    private func applyBulkBasePrice(_ value: Int) {
+        do {
+            let persistence = TournamentPersistence(context: context)
+            try persistence.setAllPlayersBasePrice(value)
+            load() // refresh cached Tournament struct
+        } catch {
+            print("❌ Bulk base price update failed:", error)
+        }
     }
 
     private func rulesCard(tournament: Tournament) -> some View {
